@@ -1,20 +1,13 @@
 {
   description = "qlimaster - keyboard-driven pub-quiz score manager";
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    flake-utils.url = "github:numtide/flake-utils";
-    flake-checks.url = "github:kradalby/flake-checks";
-    flake-checks.inputs.nixpkgs.follows = "nixpkgs";
-  };
-
+  # Inputs are tack pins (.tack/pins.toml); `tack update` moves them.
   outputs =
-    {
-      self,
-      nixpkgs,
-      flake-utils,
-      flake-checks,
-    }:
+    { self, ... }@args:
+    let
+      inputs = (import ./.tack) { overrides = args.tackOverrides or { }; };
+      inherit (inputs) nixpkgs flake-utils kranix;
+    in
     flake-utils.lib.eachDefaultSystem (
       system:
       let
@@ -39,7 +32,7 @@
           inherit system;
           overlays = [ goOverlay ];
         };
-        fc = flake-checks.lib;
+        kn = kranix.lib;
 
         # Track the newest Go nixpkgs ships rather than pinning a version, so
         # this keeps working across bumps. Fail loudly if it ever regresses
@@ -79,7 +72,7 @@
       in
       {
         packages = {
-          default = fc.goBuild common;
+          default = kn.goBuild common;
         };
 
         apps =
@@ -89,7 +82,7 @@
               description: drv: flake-utils.lib.mkApp { inherit drv; } // { meta = { inherit description; }; };
           in
           {
-            default = mkApp "Run the qlimaster TUI" (fc.goBuild common);
+            default = mkApp "Run the qlimaster TUI" (kn.goBuild common);
             test = mkApp "Run the Go tests with the race detector" (
               pkgs.writeShellApplication {
                 name = "qlimaster-test";
@@ -127,14 +120,14 @@
             );
           };
 
-        formatter = fc.formatter common;
+        formatter = kn.formatter common;
 
         checks = {
-          build = fc.goBuild common;
-          gotest = fc.goTest (common // { goRace = false; });
-          gotest-race = fc.goTest (common // { goRace = true; });
-          golangci-lint = fc.goLint common;
-          formatting = fc.goFormat common;
+          build = kn.goBuild common;
+          gotest = kn.goTest (common // { goRace = false; });
+          gotest-race = kn.goTest (common // { goRace = true; });
+          golangci-lint = kn.goLint common;
+          formatting = kn.goFormat common;
         };
 
         devShells.default = pkgs.mkShell {
