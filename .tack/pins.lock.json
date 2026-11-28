@@ -26,9 +26,9 @@
     "type": "github",
     "owner": "kradalby",
     "repo": "kranix",
-    "rev": "41aee31d0f3d98fa0754425356d6c19099e41eda",
-    "narHash": "sha256-1YEKRJBOVYc7r71P/6TscGS83w0YM9SCw2PnsMoeDHc=",
-    "lastModified": 1795901556,
+    "rev": "4bfd853cabe7d0b0c005183ebca7938891b25b42",
+    "narHash": "sha256-bIQ86tfVOfrjrgJl87QAaFL2J0FemQLMH/aFY2X+PiE=",
+    "lastModified": 1796115982,
     "public": true
   },
   "nixpkgs": {
