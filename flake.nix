@@ -1,79 +1,56 @@
 {
   description = "qlimaster - keyboard-driven pub-quiz score manager";
 
-  # Inputs are tack pins (.tack/pins.toml); `tack update` moves them.
+  # Inputs are tack pins (.tack/pins.toml); `tack update` moves them. These
+  # placeholders let a plain flake `follows` them (manic-systems/tack#260).
+  inputs = {
+    empty = {
+      url = "file+https://raw.githubusercontent.com/NixOS/nixpkgs/619c39f6eac5d1ed6b8f073a9414baf7034b2356/nixos/tests/empty-file";
+      flake = false;
+    };
+    nixpkgs.follows = "empty";
+    go.follows = "empty";
+    flake-utils.follows = "empty";
+  };
+
   outputs =
-    { self, ... }@args:
+    { ... }@args:
     let
-      inputs = (import ./.tack) { overrides = args.tackOverrides or { }; };
+      inputs = (import ./.tack) {
+        overrides = args.tackOverrides or { };
+        flakeInputs = args;
+      };
       inherit (inputs) nixpkgs flake-utils kranix;
+      kn = kranix.lib;
+
+      callApp = pkgs: kn.callGoApp pkgs inputs.go ./package.nix { };
+
+      common = pkgs: {
+        inherit pkgs;
+        root = ./.;
+        pname = "qlimaster";
+        inherit (callApp pkgs) vendorHash;
+        # go.dev's newest Go; nixpkgs lags it.
+        goSource = inputs.go;
+        package = callApp pkgs;
+      };
     in
-    flake-utils.lib.eachDefaultSystem (
+    {
+      overlays.default = final: _prev: {
+        qlimaster = callApp final;
+      };
+    }
+    # nixpkgs dropped x86_64-darwin.
+    // flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
       system:
       let
-        # Every Go tool in this repo must agree on one toolchain. Bare
-        # `pkgs.go` still resolves to 1.26 in unstable, so go_latest /
-        # buildGoLatestModule are named explicitly and the tools are rebuilt
-        # against them. goimports (gotools) ships wrapped with a `go` on
-        # PATH; that `go` must be at least the go.mod directive or
-        # GOTOOLCHAIN=auto tries to fetch a toolchain from inside the
-        # network-less treefmt sandbox.
-        goOverlay = _: prev: {
-          gotools = prev.gotools.override {
-            buildGoModule = prev.buildGoLatestModule;
-            go = prev.go_latest;
-          };
-          gotestsum = prev.gotestsum.override {
-            buildGoModule = prev.buildGoLatestModule;
-          };
-        };
-
-        pkgs = import nixpkgs {
-          inherit system;
-          overlays = [ goOverlay ];
-        };
-        kn = kranix.lib;
-
-        # Track the newest Go nixpkgs ships rather than pinning a version, so
-        # this keeps working across bumps. Fail loudly if it ever regresses
-        # below what go.mod requires.
-        go =
-          let
-            g = pkgs.go_latest or (throw "pkgs.go_latest is not available in the pinned nixpkgs.");
-          in
-          if builtins.compareVersions g.version "1.27.0" >= 0 then
-            g
-          else
-            throw ''
-              qlimaster requires Go 1.27 or newer.
-              pkgs.go_latest is ${g.version}.
-              Bump nixpkgs to a revision that includes Go 1.27 (nixos-unstable).
-            '';
-
-        version =
-          if self ? rev then
-            builtins.substring 0 7 self.rev
-          else if self ? dirtyRev then
-            (builtins.substring 0 7 self.dirtyRev) + "-dirty"
-          else
-            "dev";
-
-        common = {
-          inherit pkgs;
-          root = ./.;
-          pname = "qlimaster";
-          inherit version;
-          # vendorHash is the sha256 of the fetched Go module cache. Bump
-          # this after changing go.sum (`nix build` will print the new
-          # hash in the error output).
-          vendorHash = "sha256-VeHnZUDv8G1b5etplRe+ji6eixO9TOOiNMsKFPf4hDU=";
-          goPkg = go;
-        };
+        pkgs = nixpkgs.legacyPackages.${system};
+        common' = common pkgs;
+        tools = kn.goDevTools common';
+        qlimaster = callApp pkgs;
       in
       {
-        packages = {
-          default = kn.goBuild common;
-        };
+        packages.default = qlimaster;
 
         apps =
           let
@@ -82,12 +59,12 @@
               description: drv: flake-utils.lib.mkApp { inherit drv; } // { meta = { inherit description; }; };
           in
           {
-            default = mkApp "Run the qlimaster TUI" (kn.goBuild common);
+            default = mkApp "Run the qlimaster TUI" qlimaster;
             test = mkApp "Run the Go tests with the race detector" (
               pkgs.writeShellApplication {
                 name = "qlimaster-test";
                 runtimeInputs = [
-                  go
+                  tools.go
                   pkgs.gcc
                 ]; # -race needs cgo + a C compiler
                 text = ''
@@ -99,7 +76,7 @@
             lint = mkApp "Run golangci-lint" (
               pkgs.writeShellApplication {
                 name = "qlimaster-lint";
-                runtimeInputs = [ pkgs.golangci-lint ];
+                runtimeInputs = [ tools.golangci-lint ];
                 text = ''
                   export CGO_ENABLED=0
                   exec golangci-lint run --timeout=5m ./...
@@ -109,7 +86,7 @@
             fuzz = mkApp "Run a Go fuzz target in ./score" (
               pkgs.writeShellApplication {
                 name = "qlimaster-fuzz";
-                runtimeInputs = [ go ];
+                runtimeInputs = [ tools.go ];
                 # -fuzz must match exactly one target; pass a name + duration:
                 #   nix run .#fuzz -- FuzzParse 60s
                 text = ''
@@ -120,31 +97,34 @@
             );
           };
 
-        formatter = kn.formatter common;
+        formatter = kn.formatter common';
 
         checks = {
-          build = kn.goBuild common;
-          gotest = kn.goTest (common // { goRace = false; });
-          gotest-race = kn.goTest (common // { goRace = true; });
-          golangci-lint = kn.goLint common;
-          formatting = kn.goFormat common;
+          # Runs the unit tests too; gotest-race adds -race.
+          build = qlimaster;
+          gotest-race = kn.goTest (common' // { goRace = true; });
+          golangci-lint = kn.goLint common';
+          formatting = kn.goFormat common';
         };
 
         devShells.default = pkgs.mkShell {
-          packages = with pkgs; [
-            go
-            gopls
-            gotools
-            go-tools # staticcheck
-            golangci-lint
-            delve
-            gotestsum
-            git
-            gh
-            prek
-            goreleaser
+          packages = [
+            tools.go
+            tools.gopls
+            tools.gotools
+            tools.go-tools # staticcheck
+            tools.golangci-lint
+            tools.delve
+            pkgs.gotestsum
+            pkgs.git
+            pkgs.gh
+            pkgs.prek
+            pkgs.goreleaser
           ];
           shellHook = ''
+            # Never fetch a toolchain: a go.mod ahead of the pinned Go must be a
+            # loud error, not a silent download from go.dev outside the store.
+            export GOTOOLCHAIN=local
             echo "qlimaster dev shell"
             echo "  go:            $(go version | awk '{print $3}')"
             echo "  golangci-lint: $(golangci-lint --version 2>/dev/null | head -1)"
