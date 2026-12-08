@@ -82,4 +82,4 @@ pre-commit hook (`prek install`).
 
 ## License
 
-BSD-3-Clause. See [LICENSE](LICENSE).
+EUPL-1.2. See [LICENSE](LICENSE).
