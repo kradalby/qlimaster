@@ -21,7 +21,7 @@ buildGoModule (finalAttrs: {
   ];
   meta = {
     description = "Keyboard-driven pub-quiz score manager";
-    license = lib.licenses.bsd3;
+    license = lib.licenses.eupl12;
     mainProgram = "qlimaster";
   };
 })
