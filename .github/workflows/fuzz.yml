@@ -1,0 +1,33 @@
+name: fuzz
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: nix develop --accept-flake-config --command bash -e {0}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install Nix
+        uses: NixOS/nix-installer-action@v1.0.0
+      - name: Setup Nix cache (hestia)
+        uses: Mic92/hestia@v3.1.0
+      - name: go fuzz (short)
+        run: |
+          if [ -d score ]; then
+            go test -run=NONE -fuzz=. -fuzztime=30s ./score || true
+          fi
